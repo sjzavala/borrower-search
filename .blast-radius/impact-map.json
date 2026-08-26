@@ -1,0 +1,95 @@
+{
+  "suites": {
+    "e2e": {
+      "description": "The general borrower-search E2E suite. Everything under tests/ that a more specific suite does not claim.",
+      "test_directory": "tests",
+      "exclude_pattern": null,
+      "runner_fields": {
+        "project": "chromium",
+        "grep_invert": "@flake-demo"
+      },
+      "splits": {
+        "distribution_strategy": "hash",
+        "bucket_count": 2,
+        "bucket_prefix": "e2e-pt-",
+        "special_subdirs": {
+          "quarantine": "e2e-flaky"
+        }
+      }
+    },
+
+    "isolation": {
+      "description": "Per-worker Postgres schema isolation. Must run as one job at four workers: four workers racing each other IS the assertion, so sharding it would delete the thing it proves.",
+      "test_directory": "tests/isolation",
+      "exclude_pattern": null,
+      "runner_fields": {
+        "project": "chromium",
+        "workers": 4
+      },
+      "splits": null
+    }
+  },
+
+  "sharedHelperPaths": {
+    "isolation": ["tests/fixtures.js"]
+  },
+
+  "globalTriggers": [
+    "package.json",
+    "package-lock.json",
+    "playwright.config.js",
+    "vite.config.js",
+    "docker-compose.yml",
+    "server/index.js",
+    "server/db/schema.sql",
+    "server/db/seed.js",
+    ".blast-radius/**",
+    "scripts/blast-radius/**"
+  ],
+
+  "infrastructurePaths": [
+    ".github/workflows/**",
+    ".flake-radar/**",
+    "server/test-routes.js",
+    "server/db/isolation.js",
+    "server/db/pool.js",
+    "scripts/verify-*.mjs"
+  ],
+
+  "ignorePaths": [
+    "**/*.md",
+    "LICENSE",
+    ".gitignore",
+    "docs/**",
+    "reference-specs/**",
+    "test-cases/**",
+    "playwright-report/**",
+    "test-results/**"
+  ],
+
+  "testFileGlob": "**/*.spec.js",
+
+  "alwaysRunTags": [],
+
+  "coverageBridge": {
+    "enabled": true,
+    "unclaimed_source_escalates": true
+  },
+
+  "distribution": {
+    "max_shard_share": 0.7,
+    "min_tests_for_balance_check": 8
+  },
+
+  "metadata": {
+    "version": "1.0.0",
+    "notes": [
+      "test_directory is a PREFIX, not a list. A new .spec.js added under an existing test_directory participates in Blast Radius with no edit to this file. See docs/its-config-changes.md.",
+      "Suite ownership is longest-prefix: tests/isolation/foo.spec.js belongs to `isolation`, not to `e2e`, both when it is selected and when `e2e` is enumerated at full-suite scope.",
+      "bucket_count is 2 because the e2e suite currently holds 3 specs. It is a single-line change and should rise with the suite; validate-distribution reports the live spread on every PR.",
+      "globalTriggers includes .blast-radius/** and scripts/blast-radius/** on purpose: a PR that edits the selector must never be narrowed by the selector it is editing.",
+      "server/db/seed.js and schema.sql are global because every spec's @preconditions depend on the 60-row fixture they define.",
+      "alwaysRunTags is empty so selection stays exactly as narrow as the algorithm specifies. Setting it to [\"@smoke\"] adds a permanent smoke net to every non-empty selection — supported, one line, and the recommended hardening once the suite is large enough for the extra spec to be free."
+    ]
+  }
+}

@@ -14,8 +14,8 @@ Two things to look at here:
 
 - **[`METHODOLOGY.md`](METHODOLOGY.md)** — the time-boxed method, and why the phases are in
   that order.
-- **[The intelligent runner](#ci-intelligent-test-selection)** — CI that maps a PR's diff
-  to the specs that guard the changed files, and runs only those.
+- **[Blast Radius](#ci-intelligent-test-selection)** — CI that maps a PR's diff to the
+  specs that guard the changed files, and runs only those, in balanced parallel shards.
 
 The tooling is the [qa-tms](https://github.com/sjzavala/claude-qa-tms) plugin.
 
@@ -92,13 +92,24 @@ it exercises:
 ```
 
 That header is a coverage map, so CI can read it. Label a PR **`use-intelligent-runner`**
-and [playwright-test-selector](https://github.com/sjzavala/playwright-test-selector)
-maps the diff to the specs that claim the changed files, runs only those, and comments the
-selection with its reasoning.
+and **[Blast Radius](docs/blast-radius-architecture.md)** works out which suites and specs
+the diff can affect, splits them into balanced parallel shards, and comments the selection
+with its reasoning.
 
-Change `server/routes.js` and only the specs guarding it run. Change something no spec
-claims and it runs **everything** — narrowing only happens where it can be justified,
-because a runner that silently skips the one test that mattered is worse than no runner.
+Change `server/routes.js` and only the specs guarding it run. Change `tests/fixtures.js`
+and every suite importing it runs in full. Change something no spec claims and it runs
+**everything** — narrowing only happens where it can be justified, because a runner that
+silently skips the one test that mattered is worse than no runner.
+
+Without the label, PRs take the original full-suite path unchanged; **`run-all-tests`**
+forces it. Three validators run on every PR so that a typo in the impact map cannot quietly
+disable a suite — the failure this kind of tooling is actually prone to. The maintenance
+question is answered in
+[when do I need to edit the config?](docs/blast-radius-config-changes.md); the short answer
+is that adding a spec to a directory that already has specs needs no change at all.
+
+The diff-to-spec half of this is also published standalone as
+[playwright-test-selector](https://github.com/sjzavala/playwright-test-selector).
 
 ## CI: flake quarantine
 
