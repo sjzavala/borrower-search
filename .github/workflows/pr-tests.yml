@@ -1,3 +1,16 @@
+# Pull request tests.
+#
+# Two paths through this file, and only one of them runs on any given PR:
+#
+#   full-suite          the original job, unchanged. This is what runs by default.
+#   blast-radius-*      select -> sharded matrix -> summary. Opt-in, by label.
+#
+# Blast Radius is an optimisation layer bolted alongside the known-good path, not a
+# replacement for it. Anything it cannot answer — a broken impact map, a diff it could not
+# compute, a file nothing claims — makes it report mode=full, and the full-suite job picks
+# the PR back up. That is why `blast-radius-select` exits 0 even when it fails: a red
+# selector job would teach people to switch the selector off.
+
 name: PR tests
 
 on:
@@ -5,14 +18,293 @@ on:
     # `labeled`/`unlabeled` matter: adding the label to an open PR should re-run
     # selection rather than requiring a new push.
     types: [opened, synchronize, reopened, labeled, unlabeled]
+    # Documentation cannot change what the application does. Note that if `Playwright` is
+    # ever made a *required* status check, this list must go — a workflow that never
+    # triggers never reports, and a required check that never reports blocks the merge
+    # forever. There is no branch protection on this repository today.
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.gitignore'
 
 permissions:
   contents: read
   pull-requests: write
 
 jobs:
-  test:
+  # ---------------------------------------------------------------------------
+  # Guardrails. Unconditional, and cheap: the engine has no dependencies, so there is
+  # nothing to install. A typo in the impact map must fail here rather than quietly
+  # deselecting a suite somewhere downstream.
+  # ---------------------------------------------------------------------------
+  guardrails:
+    name: Blast Radius guardrails
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Engine unit and acceptance tests
+        run: npm run blast-radius:test
+      - name: Validate the impact map, the shard spread and the helper mappings
+        run: npm run blast-radius:validate
+
+  # ---------------------------------------------------------------------------
+  # Which path is this PR taking? Labels only — no repository state, so this is a
+  # few-second job whose whole job is to make the decision explicit and auditable.
+  # ---------------------------------------------------------------------------
+  gate:
+    name: Decide how to run the suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.decide.outputs.mode }}
+      force_full: ${{ steps.decide.outputs.force_full }}
+    steps:
+      - id: decide
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          has_label() { echo "$LABELS" | grep -qF "\"$1\""; }
+
+          if has_label 'run-all-tests'; then
+            # The explicit override. Outranks the opt-in label, so a reviewer who wants
+            # everything can get it without removing anyone else's label.
+            mode=full
+            force_full=true
+            note='`run-all-tests` is present, so the full suite is forced.'
+          elif has_label 'use-intelligent-runner'; then
+            mode=blast-radius
+            force_full=false
+            note='`use-intelligent-runner` is present, so Blast Radius will select the shards.'
+          else
+            # The default during rollout. Blast Radius must not become the default silently.
+            mode=full
+            force_full=false
+            note='No opt-in label, so the existing full-suite path runs unchanged.'
+          fi
+
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "force_full=$force_full" >> "$GITHUB_OUTPUT"
+          echo "$note"
+          echo "$note" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # Job 1 — selection.
+  # ---------------------------------------------------------------------------
+  blast-radius-select:
+    name: Blast Radius selection
+    needs: gate
+    if: ${{ needs.gate.outputs.mode == 'blast-radius' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      matrix: ${{ steps.select.outputs.matrix }}
+      reason: ${{ steps.select.outputs.reason }}
+      has_tests: ${{ steps.select.outputs.has_tests }}
+      full_suite: ${{ steps.select.outputs.full_suite }}
+      test_count: ${{ steps.select.outputs.test_count }}
+      total_test_count: ${{ steps.select.outputs.total_test_count }}
+      suite_count: ${{ steps.select.outputs.suite_count }}
+      shard_count: ${{ steps.select.outputs.shard_count }}
+      suites: ${{ steps.select.outputs.suites }}
+      map_version: ${{ steps.select.outputs.map_version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Required: selection diffs against the merge base, which is not reachable from
+          # a shallow clone.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Generate the matrix
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Explicit SHAs rather than branch names: on a pull_request event the checkout is
+          # a merge commit, so HEAD is not the PR head. The engine takes the merge base of
+          # these two, never a two-dot diff.
+          node scripts/blast-radius/generate-matrix.mjs \
+            --git-base "$BASE_SHA" \
+            --git-head "$HEAD_SHA" \
+            --out-json "$RUNNER_TEMP/selection.json" \
+            --out-markdown "$RUNNER_TEMP/selection.md" \
+            --github-output
+
+      - name: Explain the selection in the job summary
+        run: cat "$RUNNER_TEMP/selection.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment the selection on the pull request
+        # Never worth failing a run over. If the comment cannot be posted, the job summary
+        # still carries the whole explanation.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          # One rolling comment per PR rather than one per push.
+          gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/selection.md" \
+            --edit-last --create-if-none \
+            || gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/selection.md"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: blast-radius-selection
+          path: |
+            ${{ runner.temp }}/selection.json
+            ${{ runner.temp }}/selection.md
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  # Job 2 — execution. One parallel job per non-empty shard.
+  # ---------------------------------------------------------------------------
+  blast-radius-test:
+    name: ${{ matrix.shard }}
+    needs: [gate, blast-radius-select]
+    if: >-
+      ${{ needs.blast-radius-select.outputs.mode == 'blast-radius'
+          && needs.blast-radius-select.outputs.has_tests == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Quarantine shards report without blocking, mirroring flake-radar.yml. Every other
+    # shard carries false here.
+    continue-on-error: ${{ matrix.runner_fields.continue_on_error }}
+    strategy:
+      # One shard failing must not cancel the others: the point of the run is to learn
+      # everything this change broke, not the first thing it broke.
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.blast-radius-select.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install Playwright browsers
+        timeout-minutes: 6
+        run: npx playwright install chromium
+
+      - name: Run ${{ matrix.shard }}
+        env:
+          SPECS: ${{ matrix.spec_args }}
+          PROJECT: ${{ matrix.runner_fields.project }}
+          WORKERS: ${{ matrix.runner_fields.workers }}
+          GREP_INVERT: ${{ matrix.runner_fields.grep_invert }}
+          RACE_DELAY_MS: ${{ vars.RACE_DELAY_MS || '' }}
+        run: |
+          set -euo pipefail
+          # Runner flags are assembled here, from values the impact map supplied. The
+          # selection engine itself knows nothing about Playwright's command line, which
+          # is what keeps it usable with a different runner.
+          args=()
+          if [ -n "$PROJECT" ]; then args+=("--project=$PROJECT"); fi
+          if [ -n "$WORKERS" ]; then args+=("--workers=$WORKERS"); fi
+          if [ -n "$GREP_INVERT" ]; then args+=("--grep-invert=$GREP_INVERT"); fi
+
+          echo "shard: ${{ matrix.shard }} (${{ matrix.test_count }} spec(s))"
+          # SPECS is unquoted on purpose: it is a space-separated list of paths.
+          # shellcheck disable=SC2086
+          npx playwright test $SPECS "${args[@]}"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: playwright-report-${{ matrix.shard }}
+          path: playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  # Job 3 — summary. Runs whether the shards passed or failed, but only if selection
+  # actually happened: a summary of a run that never started is worse than no summary.
+  # ---------------------------------------------------------------------------
+  blast-radius-summary:
+    name: Blast Radius summary
+    needs: [blast-radius-select, blast-radius-test]
+    if: ${{ always() && needs.blast-radius-select.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: blast-radius-selection
+          path: selection
+
+      - name: Report
+        env:
+          REASON: ${{ needs.blast-radius-select.outputs.reason }}
+          SUITES: ${{ needs.blast-radius-select.outputs.suites }}
+          TEST_COUNT: ${{ needs.blast-radius-select.outputs.test_count }}
+          TOTAL_COUNT: ${{ needs.blast-radius-select.outputs.total_test_count }}
+          SHARD_COUNT: ${{ needs.blast-radius-select.outputs.shard_count }}
+          HAS_TESTS: ${{ needs.blast-radius-select.outputs.has_tests }}
+          MAP_VERSION: ${{ needs.blast-radius-select.outputs.map_version }}
+          TEST_RESULT: ${{ needs.blast-radius-test.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo '## 💥 Blast Radius summary'
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Reason | \`${REASON}\` |"
+            echo "| Suites | ${SUITES:-none} |"
+            echo "| Specs selected | ${TEST_COUNT} of ${TOTAL_COUNT} |"
+            echo "| Shards | ${SHARD_COUNT} |"
+            echo "| Shard results | ${TEST_RESULT} |"
+            echo "| Impact map | v${MAP_VERSION} |"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -f selection/selection.md ]; then
+            echo '<details><summary>Shard distribution</summary>' >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            cat selection/selection.md >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            echo '</details>' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          # `skipped` is the correct, non-failing outcome when the diff selected nothing.
+          if [ "$HAS_TESTS" != 'true' ]; then
+            echo "No E2E tests were needed for this change."
+            exit 0
+          fi
+          if [ "$TEST_RESULT" = 'failure' ]; then
+            echo "::error::One or more Blast Radius shards failed."
+            exit 1
+          fi
+
+  # ---------------------------------------------------------------------------
+  # The original full-suite job, preserved. Runs whenever Blast Radius is not driving —
+  # no opt-in label, an explicit `run-all-tests`, or a selector that could not answer.
+  # ---------------------------------------------------------------------------
+  full-suite:
     name: Playwright
+    needs: [gate, blast-radius-select]
+    # The third clause is the one that matters most: if the selection job dies outright,
+    # its outputs are empty and the first two clauses are both false. Without it, a
+    # crashed selector would skip this job too and the PR would run no tests at all while
+    # looking green.
+    if: >-
+      ${{ !cancelled() && needs.gate.result == 'success'
+          && (needs.gate.outputs.mode == 'full'
+              || needs.blast-radius-select.outputs.mode == 'full'
+              || needs.blast-radius-select.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -28,6 +320,14 @@ jobs:
 
       - name: Select the specs this diff can affect
         id: select
+        # Skipped when the full suite was explicitly demanded, and skipped when Blast
+        # Radius engaged and then handed back — in that case the opt-in label is present,
+        # so this action would happily narrow on its own, and a fallback that narrows is
+        # not a fallback. A skipped step leaves `specs` empty, which already means "run
+        # everything" below.
+        if: >-
+          ${{ needs.gate.outputs.force_full != 'true'
+              && needs.blast-radius-select.result == 'skipped' }}
         uses: sjzavala/playwright-test-selector@v1
         with:
           test-dir: tests

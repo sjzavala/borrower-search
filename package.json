@@ -13,7 +13,10 @@
     "preserver": "docker compose up -d db",
     "verify:bugs": "node scripts/verify-planted-bugs.mjs",
     "verify:security": "node scripts/verify-control-endpoints-absent.mjs",
-    "test:isolation": "playwright test tests/isolation --workers=4"
+    "test:isolation": "playwright test tests/isolation --workers=4",
+    "blast-radius": "node scripts/blast-radius/generate-matrix.mjs",
+    "blast-radius:test": "node --test scripts/blast-radius/*.test.mjs",
+    "blast-radius:validate": "node scripts/blast-radius/validate-config.mjs && node scripts/blast-radius/validate-distribution.mjs && node scripts/blast-radius/validate-shared-deps.mjs"
   },
   "dependencies": {
     "cors": "^2.8.5",
