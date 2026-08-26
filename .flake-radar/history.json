@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-08-26T05:50:17.150Z",
+  "updatedAt": "2026-08-26T05:52:43.660Z",
   "runs": [
     {
       "key": "32279931489-blocking#1",
@@ -63,6 +63,15 @@
       "commitSha": "1315a7eb22698f3a2aba660fb1d00b045210b552",
       "branch": "main",
       "startedAt": "2026-08-26T05:50:17.150Z",
+      "framework": "playwright"
+    },
+    {
+      "key": "32935712789-blocking#1",
+      "id": "32935712789-blocking",
+      "attempt": 1,
+      "commitSha": "0473fce8d85e7591fa9b16775e3257d8d8df3dae",
+      "branch": "main",
+      "startedAt": "2026-08-26T05:52:43.660Z",
       "framework": "playwright"
     }
   ],
@@ -191,6 +200,29 @@
     },
     "32935541867-quarantined#1": {
       "chromium|search-race-stale-response.spec.js::BOR-9 — the results table matches the query in the search box": [
+        "pass"
+      ]
+    },
+    "32935712789-blocking#1": {
+      "chromium|isolation/reset-keeps-session.spec.js::per-worker isolation > BOR-11 — a data reset reloads the fixture and keeps the session": [
+        "pass"
+      ],
+      "chromium|isolation/reset-keeps-session.spec.js::per-worker isolation > BOR-12 — the fixture this worker sees is its own (1/4)": [
+        "pass"
+      ],
+      "chromium|isolation/reset-keeps-session.spec.js::per-worker isolation > BOR-12 — the fixture this worker sees is its own (2/4)": [
+        "pass"
+      ],
+      "chromium|isolation/reset-keeps-session.spec.js::per-worker isolation > BOR-12 — the fixture this worker sees is its own (3/4)": [
+        "pass"
+      ],
+      "chromium|isolation/reset-keeps-session.spec.js::per-worker isolation > BOR-12 — the fixture this worker sees is its own (4/4)": [
+        "pass"
+      ],
+      "chromium|search-case-insensitive-first-name.spec.js::BOR-5 — borrower search matches regardless of query case": [
+        "pass"
+      ],
+      "chromium|smoke.spec.js::BOR-1 — borrower search page loads with its core controls": [
         "pass"
       ]
     }
