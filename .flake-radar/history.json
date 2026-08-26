@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-08-26T05:50:15.345Z",
+  "updatedAt": "2026-08-26T05:50:17.150Z",
   "runs": [
     {
       "key": "32279931489-blocking#1",
@@ -54,6 +54,15 @@
       "commitSha": "1315a7eb22698f3a2aba660fb1d00b045210b552",
       "branch": "main",
       "startedAt": "2026-08-26T05:50:15.345Z",
+      "framework": "playwright"
+    },
+    {
+      "key": "32935541867-quarantined#1",
+      "id": "32935541867-quarantined",
+      "attempt": 1,
+      "commitSha": "1315a7eb22698f3a2aba660fb1d00b045210b552",
+      "branch": "main",
+      "startedAt": "2026-08-26T05:50:17.150Z",
       "framework": "playwright"
     }
   ],
@@ -177,6 +186,11 @@
         "pass"
       ],
       "chromium|smoke.spec.js::BOR-1 — borrower search page loads with its core controls": [
+        "pass"
+      ]
+    },
+    "32935541867-quarantined#1": {
+      "chromium|search-race-stale-response.spec.js::BOR-9 — the results table matches the query in the search box": [
         "pass"
       ]
     }
